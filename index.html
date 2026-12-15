@@ -43,11 +43,17 @@
   </dialog>
   <dialog id="edit-dialog" aria-labelledby="edit-title">
     <form id="edit-form">
-      <h2 id="edit-title">Edit link</h2>
+      <h2 id="edit-title">Edit app</h2>
+      <label>App name <input name="title" required maxlength="80"></label>
+      <label>App icon <input name="icon" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+      <p>Choose an icon image from your device, or leave it unchanged.</p>
+      <img id="edit-icon-preview" width="40" height="40" alt="App icon preview" hidden>
+      <label><input name="removeIcon" type="checkbox"> Remove icon</label>
       <label>App link <input name="url" type="url" required maxlength="2048"></label>
       <label>Section <select name="section" required></select></label>
       <p class="form-error" role="alert"></p>
       <button type="submit">Save app</button>
+      <button id="delete-app" type="button">Delete app</button>
       <button type="button" data-close>Cancel</button>
     </form>
   </dialog>
@@ -101,7 +107,7 @@
     <section aria-labelledby="group-3">
       <h2 id="group-3">Firm selection</h2>
       <ul class="tiles">
-        <li class="tile"><img class="tile-icon" src="./icons/pick-the-firm.png" width="40" height="40" alt=""><div><a class="app" data-app-id="my-firm-ranking" href="https://firm-ranking-avery-2026.achalmer1.chatgpt.site/">My Firm Ranking</a><p>Avery’s rankings</p></div></li>
+        <li class="tile"><img class="tile-icon" src="./icons/my-firm-ranking.png" width="40" height="40" alt=""><div><a class="app" data-app-id="my-firm-ranking" href="https://firm-ranking-avery-2026.achalmer1.chatgpt.site/">My Firm Ranking</a><p>Avery’s rankings</p></div></li>
         <li class="tile"><img class="tile-icon" src="./icons/pick-the-firm.png" width="40" height="40" alt=""><div><a class="app" data-app-id="pick-the-firm" href="https://pick-the-firm-avery.navybetta5.chatgpt.site/">Pick the Firm</a><p>Firm comparison</p></div></li>
       </ul>
     </section>

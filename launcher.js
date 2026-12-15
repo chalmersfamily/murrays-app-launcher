@@ -1,4 +1,4 @@
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const SYNC_STORAGE = 'murrays-app-launcher-sync';
 const search = document.querySelector('#search');
 const main = document.querySelector('main');
@@ -13,8 +13,9 @@ const syncDialog = document.querySelector('#sync-dialog');
 const editDialog = document.querySelector('#edit-dialog');
 const editForm = document.querySelector('#edit-form');
 const builtInLinks = new Map([...document.querySelectorAll('[data-app-id]')]
-  .map(link => ['built-in:' + link.dataset.appId, { link, originalUrl: link.href, tile: link.closest('.tile'), section: link.closest('section').getAttribute('aria-labelledby') }]));
+  .map(link => ['built-in:' + link.dataset.appId, { link, originalUrl: link.href, originalTitle: link.textContent, originalIcon: link.closest('.tile').querySelector('.tile-icon')?.getAttribute('src') || '', tile: link.closest('.tile'), section: link.closest('section').getAttribute('aria-labelledby') }]));
 let editingAppId = null;
+let appEditing = false;
 const addDialog = document.querySelector('#add-dialog');
 const syncForm = document.querySelector('#sync-form');
 const addForm = document.querySelector('#add-form');
@@ -66,7 +67,14 @@ function addEditButton(link, id) {
       return;
     }
     editingAppId = id;
+    editForm.reset();
     const fields = editForm.elements;
+    fields.title.value = link.textContent;
+    const preview = document.querySelector('#edit-icon-preview');
+    const icon = link.closest('.tile').querySelector('.tile-icon');
+    preview.hidden = !icon;
+    if (icon) preview.src = icon.src;
+    else preview.removeAttribute('src');
     const webLink = /^https?:/.test(link.href || '');
     fields.url.closest('label').hidden = !webLink;
     fields.url.disabled = !webLink;
@@ -85,6 +93,7 @@ for (const [id, { link }] of builtInLinks) addEditButton(link, id);
 function renderApps(snapshot) {
   const { apps } = snapshot;
   sectionSync = Boolean(snapshot.layout);
+  appEditing = snapshot.appEditing === true;
   layout = snapshot.layout || { sections: defaults, redirects: {} };
   for (const node of sectionNodes.values()) {
     node.querySelector('.tiles').replaceChildren();
@@ -110,8 +119,12 @@ function renderApps(snapshot) {
     sectionNodes.get(resolveSection(id)).querySelector('.tiles').append(tile);
   }
   const overrides = new Map(apps.map(app => [app.id, app]));
-  for (const [id, { link, originalUrl, tile, section }] of builtInLinks) {
+  for (const [id, { link, originalUrl, originalTitle, originalIcon, tile, section }] of builtInLinks) {
     const override = overrides.get(id);
+    if (override?.deleted) continue;
+    link.textContent = override?.title || originalTitle;
+    tile.querySelector('.edit-link').setAttribute('aria-label', 'Edit ' + link.textContent);
+    setIcon(tile, override?.icon ?? originalIcon);
     if (originalUrl) link.href = override?.url || originalUrl;
     place(tile, override?.section || section);
   }
@@ -125,6 +138,20 @@ function renderApps(snapshot) {
     link.className = 'app';
     link.href = url.href;
     link.textContent = app.title;
+    const iconPath = /^paddle\s*pack$/i.test(app.title.trim())
+      ? './icons/paddle-pack.png'
+      : url.hostname === 'paddling-workout-library.chalmersfamily.workers.dev'
+        ? './icons/paddling-workout-library.png'
+        : null;
+    if (app.icon || (app.icon === undefined && iconPath)) {
+      const icon = document.createElement('img');
+      icon.className = 'tile-icon';
+      icon.src = app.icon ?? iconPath;
+      icon.width = 40;
+      icon.height = 40;
+      icon.alt = '';
+      tile.append(icon);
+    }
     tile.append(link);
     addEditButton(link, app.id);
     place(tile, app.section || 'custom-title');
@@ -142,6 +169,7 @@ async function syncApps(config, app, method = app ? 'POST' : 'GET') {
     signal: AbortSignal.timeout(12000),
   });
   if (response.status === 401) throw new Error('Check your pairing key.');
+  if (response.status === 413) throw new Error('Choose a smaller icon image.');
   if (method === 'PATCH' && response.status === 405) throw new Error('Update the app sync Worker to enable link editing.');
   if (method === 'PATCH' && response.status === 404) throw new Error('This app could not be found. Refresh the launcher and try again.');
   if (method === 'PUT' && response.status === 409) throw new Error('That section name is already in use.');
@@ -240,8 +268,12 @@ bindSubmit(addForm, async fields => {
 });
 
 bindSubmit(editForm, async fields => {
-  requireSectionSync();
-  const app = { id: editingAppId, section: fields.section.value };
+  requireAppEditing();
+  const title = fields.title.value.trim();
+  if (!title) throw new Error('Enter an app name.');
+  const app = { id: editingAppId, title, section: fields.section.value };
+  if (fields.removeIcon.checked) app.icon = '';
+  else if (fields.icon.files.length) app.icon = await readIcon(fields.icon.files[0]);
   if (!fields.url.disabled) {
     const url = new URL(fields.url.value.trim());
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 2048) {
@@ -255,6 +287,103 @@ bindSubmit(editForm, async fields => {
   renderApps(apps);
   status.textContent = 'App saved.';
   editDialog.close();
+});
+
+function requireAppEditing() {
+  if (!appEditing) throw new Error('Update the app sync Worker to enable title editing, icons and deletion.');
+}
+
+function setIcon(tile, source) {
+  let icon = tile.querySelector('.tile-icon');
+  if (!source) {
+    icon?.remove();
+    return;
+  }
+  if (!icon) {
+    icon = document.createElement('img');
+    icon.className = 'tile-icon';
+    icon.width = 40;
+    icon.height = 40;
+    icon.alt = '';
+    tile.prepend(icon);
+  }
+  icon.src = source;
+}
+
+async function readIcon(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+    throw new Error('Choose a PNG, JPG, WebP or GIF image under 10 MB.');
+  }
+  let image;
+  try {
+    image = await createImageBitmap(file);
+  } catch {
+    throw new Error('This image could not be opened. Choose another icon.');
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 128 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    const icon = canvas.toDataURL('image/png');
+    if (icon.length > 90000) throw new Error('Choose a simpler or smaller icon image.');
+    return icon;
+  } finally {
+    image.close();
+  }
+}
+
+let iconSelection = 0;
+editForm.elements.icon.addEventListener('change', async () => {
+  const selection = ++iconSelection;
+  const file = editForm.elements.icon.files[0];
+  const error = editForm.querySelector('.form-error');
+  error.textContent = '';
+  if (!file) return;
+  try {
+    const source = await readIcon(file);
+    if (selection !== iconSelection || editForm.elements.icon.files[0] !== file) return;
+    const preview = document.querySelector('#edit-icon-preview');
+    preview.src = source;
+    preview.hidden = false;
+    editForm.elements.removeIcon.checked = false;
+  } catch (failure) {
+    if (selection !== iconSelection || editForm.elements.icon.files[0] !== file) return;
+    editForm.elements.icon.value = '';
+    error.textContent = failure.message;
+  }
+});
+
+editForm.elements.removeIcon.addEventListener('change', () => {
+  if (editForm.elements.removeIcon.checked) {
+    ++iconSelection;
+    editForm.elements.icon.value = '';
+    document.querySelector('#edit-icon-preview').hidden = true;
+  }
+});
+
+document.querySelector('#delete-app').addEventListener('click', async event => {
+  const save = editForm.querySelector('button[type="submit"]');
+  const button = event.currentTarget;
+  if (save.disabled || button.disabled) return;
+  const error = editForm.querySelector('.form-error');
+  error.textContent = '';
+  try {
+    requireAppEditing();
+    if (!confirm('Delete ' + editForm.elements.title.value + ' from the launcher on all synced devices?')) return;
+    button.disabled = save.disabled = true;
+    ++requestNumber;
+    const snapshot = await syncApps(connection, { id: editingAppId, deleted: true }, 'PATCH');
+    ++requestNumber;
+    renderApps(snapshot);
+    status.textContent = 'App deleted from launcher.';
+    editDialog.close();
+  } catch (failure) {
+    error.textContent = failure.message;
+  } finally {
+    button.disabled = save.disabled = false;
+  }
 });
 
 function updateSectionForm() {
